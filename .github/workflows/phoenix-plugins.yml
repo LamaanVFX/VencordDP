@@ -1,0 +1,27 @@
+name: Phoenix plugin tests and package
+on:
+  push:
+    branches: [phoenix]
+    paths:
+      - 'phoenix/plugins/**'
+      - 'phoenix/tests/**'
+      - '.github/workflows/phoenix-plugins.yml'
+permissions:
+  contents: read
+jobs:
+  plugins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check phoenix/plugins/mutual-group-dms.js
+      - run: node --test phoenix/tests/*.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vencorddp-mutual-group-dms
+          path: phoenix/plugins/mutual-group-dms.js
+          if-no-files-found: error
