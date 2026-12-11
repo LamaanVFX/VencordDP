@@ -1,0 +1,33 @@
+// Fetch an unmodified Windows target from Discord's own stable distribution.
+// Verify the manifest, package size and SHA-256; never execute or publish it.
+import {createHash} from "node:crypto";
+import {createWriteStream, createReadStream} from "node:fs";
+import {mkdir, writeFile} from "node:fs/promises";
+import {Readable, Transform} from "node:stream";
+import {pipeline} from "node:stream/promises";
+import {createBrotliDecompress} from "node:zlib";
+const expected = "2.0.101321";
+const out = process.argv[2];
+if (!out) throw Error("Output directory required");
+await mkdir(out, {recursive:true});
+const endpoint = new URL("https://updates.discord.com/distributions/phoenix/manifests/latest");
+endpoint.search = new URLSearchParams({platform:"win",arch:"x64",channel:"stable"});
+const response = await fetch(endpoint, {redirect:"error"});
+if (!response.ok) throw Error("Stable manifest HTTP " + response.status);
+const {full} = await response.json();
+if (!Array.isArray(full?.host_version) || !full.host_version.every(Number.isSafeInteger)) throw Error("Invalid manifest version");
+const version = full.host_version.join(".");
+if (version !== expected) throw Error("Exact target unavailable in current stable manifest: "+version+" (expected "+expected+")");
+const url = new URL(full.url);
+if (url.protocol !== "https:" || !["stable.dl2.discordapp.net","dl.discordapp.net","cdn.discordapp.com","updates.discord.com"].includes(url.hostname) || url.username || url.password || url.port || !url.pathname.endsWith("/"+version+"/full.distro")) throw Error("Unrecognized official package URL");
+if (!/^[a-f0-9]{64}$/i.test(full.package_sha256) || !Number.isSafeInteger(full.package_size) || full.package_size < 1 || full.package_size > 1024**3) throw Error("Invalid package metadata");
+const download=await fetch(url,{redirect:"error"});
+if (!download.ok || !download.body) throw Error("Package HTTP "+download.status);
+const hash=createHash("sha256");
+let bytes=0;
+const meter=new Transform({transform(chunk,enc,done){bytes+=chunk.length;if(bytes>full.package_size)return done(Error("Oversize package"));hash.update(chunk);done(null,chunk);}});
+await pipeline(Readable.fromWeb(download.body),meter,createWriteStream(out+"/full.distro"));
+const digest=hash.digest("hex");
+if(bytes!==full.package_size||digest!==full.package_sha256.toLowerCase())throw Error("Package checksum or size mismatch");
+await pipeline(createReadStream(out+"/full.distro"),createBrotliDecompress(),createWriteStream(out+"/full.tar"));
+await writeFile(out+"/target.json",JSON.stringify({version,packageSha256:digest,packageSize:bytes},null,2));

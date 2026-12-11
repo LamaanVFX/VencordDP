@@ -1,0 +1,65 @@
+name: Analyze exact Phoenix server rail
+on:
+  push:
+    branches: [phoenix]
+    paths:
+      - '.github/scripts/phoenix-target.mjs'
+      - '.github/scripts/phoenix-extract.py'
+      - '.github/workflows/phoenix-layout-analysis.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  analyze:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: phoenix-rail-diagnostic-windows
+          run-id: 48705432596
+          github-token: ${{ github.token }}
+          path: scanner
+      - name: Obtain and verify exact official target
+        shell: pwsh
+        run: |
+          node .github/scripts/phoenix-target.mjs "$env:RUNNER_TEMP/phoenix-target"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python .github/scripts/phoenix-extract.py "$env:RUNNER_TEMP/phoenix-target"
+      - name: Locate server rail, workspace and virtual list
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP/phoenix-target/Discord.exe"
+          $scan = (Resolve-Path scanner/sigscan.exe).Path
+          New-Item -ItemType Directory -Force report | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/phoenix-target/target.json" report/
+          & $scan $exe rail-plan | Tee-Object -FilePath report/rail-plan.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @("rail.rs","workspace.rs","virtual_list/state.rs","virtual_list.rs")) {
+            $file = $name.Replace("/","_")
+            & $scan $exe source $name | Set-Content "report/source-$file.txt"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $anchors = Get-Content report/rail-plan.txt | Select-String '^(rail entry renderer|rail render|sidebar publish|rail width getter): (0x[0-9a-f]+)'
+          foreach ($anchor in $anchors) {
+            $name = $anchor.Matches[0].Groups[1].Value.Replace(" ","-")
+            $address = $anchor.Matches[0].Groups[2].Value
+            & $scan $exe explain $address | Set-Content "report/explain-$name.txt"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if ($anchors.Count -ne 4) { throw "Not all required native rail/workspace anchors located" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-2.0.101321-layout-report
+          path: report/
+          if-no-files-found: error
