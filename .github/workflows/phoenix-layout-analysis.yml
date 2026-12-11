@@ -40,7 +40,13 @@ jobs:
         shell: pwsh
         run: |
           $exe = "$env:RUNNER_TEMP/phoenix-target/Discord.exe"
-          $scan = (Resolve-Path scanner/sigscan.exe).Path
+          $scanners = @(Get-ChildItem -LiteralPath scanner -Recurse -File -Filter sigscan.exe)
+          if ($scanners.Count -ne 1) {
+            Get-ChildItem -LiteralPath scanner -Recurse | Select-Object FullName
+            throw "Expected one sigscan.exe, found $($scanners.Count)"
+          }
+          $scan = $scanners[0].FullName
+          Write-Host "Scanner: $scan"
           New-Item -ItemType Directory -Force report | Out-Null
           Copy-Item "$env:RUNNER_TEMP/phoenix-target/target.json" report/
           & $scan $exe rail-plan | Tee-Object -FilePath report/rail-plan.txt
@@ -59,6 +65,7 @@ jobs:
           }
           if ($anchors.Count -ne 4) { throw "Not all required native rail/workspace anchors located" }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: phoenix-2.0.101321-layout-report
           path: report/
